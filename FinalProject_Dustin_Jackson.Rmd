@@ -1,0 +1,467 @@
+---
+title: "FinalProject_Dustin_Jackson"
+author: "Dustin Jackson"
+date: "2024-03-11"
+output: pdf_document
+---
+
+# Introduction
+
+Given the world's heavy reliance on credit card transactions, and with more and more of commerce converting over to electronic purchases detecting fraudulent transactions is becoming even more important.  As of now there are 1.86 billion credit card transactions per day, with over half of all card holders experiencing fraud at some point in their life.  Detecting that fraud and preventing additional fraud is essential to having a healthy online and global market.
+
+In this dataset there is a collection of one million transactions that are either fraudulent transactions or legitimate transactions.  Using that data it will be seen if it is feasible to create models that can accurately predict which transactions are legitimate and which are fraudulent.  The report will include K-means, KNN cluster analysis, SVM, Naive Bayes, Decision Tree, and neural network analysis to determine if fraudulent charges can be accurately clustered and predicted.
+
+# Data Loading
+
+```{r}
+library(plyr)
+library(dplyr)
+library(arules)
+library(tidyverse)
+library(parallel)
+library(doParallel)
+library(mlbench)
+library(caret)
+library(e1071)
+library(rpart)
+library(rpart.plot)
+library(rattle)
+library(class)
+library(randomForest)
+library(neuralnet)
+library(keras)
+library(mlbench)
+library(magrittr)
+# Loading in Data and removing NA's.
+fraudData <- read.csv("C:/Users/daedr/OneDrive/Documents/Masters Courses/IT/IST707/Project/card_transdata.csv", na = c(""))
+
+# Number of NA data in dateset
+sum(is.na(fraudData))
+```
+
+## EDA
+
+Attributes are as follows:
+Ratio to median purchase price –
+The ratio of the transaction price when compared to the customers average purchase
+
+Repeat Retailer – 
+If this transaction has occurred with the same retailer as a previous transaction of customer
+
+Online Order - 
+Whether or not the transaction was an online order
+
+Distance from last transaction –
+Distance from the previous transactions
+
+Used Chip – 
+Whether or not the transaction used the credit card chip or another method
+
+Fraud – 
+Whether or not the transaction was a fraud
+
+Distance From Home -
+Distance of the transaction from the card holder’s home
+
+
+Used PIN Number – 
+Whether or not transaction included the consumer using their PIN
+
+```{r}
+str(fraudData)
+
+Fraud <- sum(fraudData$fraud == 1)
+notFraud <- sum(fraudData$fraud == 0)
+
+labels <- c('Fraud', 'Not Fraud')
+slices <- c(Fraud, notFraud)
+
+#The data is biased towards Not Fraud data with it being 91% of the data
+
+pie(slices, labels = labels, main="Pie Chart Fraud vs Non-Fraud")
+
+fraudData$repeat_retailer <- factor(fraudData$repeat_retailer)
+fraudData$used_chip <- factor(fraudData$used_chip)
+fraudData$used_pin_number <- factor(fraudData$used_pin_number)
+fraudData$online_order <- factor(fraudData$online_order)
+fraudData$fraud <- factor(fraudData$fraud)
+
+fraudData$distance_from_home <- cut(fraudData$distance_from_home, breaks = c(0,10,20,30,40,50,60,Inf),labels=c("0-10","10-20","20-30","30-40","40-50","50-60","60+"))
+
+fraudData$distance_from_last_transaction <- cut(fraudData$distance_from_last_transaction, breaks = c(0,3,6,9,12,Inf),labels=c("0-3","3-6","6-9","9-12","12..+"))
+
+fraudData$ratio_to_median_purchase_price <- cut(fraudData$ratio_to_median_purchase_price, breaks = c(0,3,6,9,12,15,18,Inf),labels=c("0-3","3-6","6-9","9-12","12-15","15-18","18+"))
+
+# Data is biased towards the number of transactions that have occurred in a previous retailer.
+ggplot(data = as_tibble(fraudData$repeat_retailer), mapping = aes(x=value)) +
+  geom_bar(fill="darkgrey",color="white",alpha=0.7) +
+  labs(x='Number of transactions that occured with previous retailers.') +
+  theme_minimal()
+
+# Transactions that have occurred by distance from the home of record of the credit card holder.
+
+# As can be seen a vast majority of transaction occurred within 10 miles of the credit card holder.
+
+# Along with this the mean distance of the purchases occurred 26.6 km from the home of the holder. 
+# With the max in the dataset being 10,632.72 km away.
+ggplot(data = as_tibble(fraudData$distance_from_home), mapping = aes(x=value)) +
+  geom_bar(fill="darkgrey",color="white",alpha=0.7) +
+  labs(x='Number of transactions by Distance of transaction from home') +
+  theme_minimal()
+
+# The graph is heavily right skewed with the majority of all transactions occurring 
+# within 3 km of the previous transaction.
+
+# The average distance was 5km and the max distance was 11,851.1 km away.
+ggplot(data = as_tibble(fraudData$distance_from_last_transaction), mapping = aes(x=value)) +
+  geom_bar(fill="darkgrey",color="white",alpha=0.7) +
+  labs(x='Distance of current Transaction from previous transaction') +
+  theme_minimal()
+
+# The data is heavily skewed with MAJORITY of the ratios being below 1 
+# (most transactions that occur are below the mean).  
+
+# The average ratio is 1.8 and majority of the ratios are below 1.
+
+# The mean is being brought up by large outliers with the max ratio 
+# in the dataset being 267.8
+ggplot(data = as_tibble(fraudData$ratio_to_median_purchase_price), mapping = aes(x=value)) +
+  geom_bar(fill="darkgrey",color="white",alpha=0.7) +
+  labs(x='Transaction to median purchase ratio') +
+  theme_minimal()
+
+# Used Chip data is with about Twice as many transactions occuring
+# Without using a chip 0 = No, 1 = Yes
+ggplot(data = as_tibble(fraudData$used_chip), mapping = aes(x=value)) +
+  geom_bar(fill="darkgrey",color="white",alpha=0.7) +
+  labs(x='Whether chip was used in Transaction') +
+  theme_minimal()
+
+# Data is heavily skewed with most transaction not including PIN
+ggplot(data = as_tibble(fraudData$used_pin_number), mapping = aes(x=value)) +
+  geom_bar(fill="darkgrey",color="white",alpha=0.7) +
+  labs(x='Whether PIN waS used in transaction') +
+  theme_minimal()
+
+# Most transactions that were recorded in the dataset occured online
+ggplot(data = as_tibble(fraudData$online_order), mapping = aes(x=value)) +
+  geom_bar(fill="darkgrey",color="white",alpha=0.7) +
+  labs(x='Whether transaction was an online purchase') +
+  theme_minimal()
+
+# Dataset is heavily skewed with almost all transactions not being fraud
+ggplot(data = as_tibble(fraudData$fraud), mapping = aes(x=value)) +
+  geom_bar(fill="darkgrey",color="white",alpha=0.7) +
+  labs(x='Whether transaction was an online purchase') +
+  theme_minimal()
+```
+
+## K-means analysis
+
+K - means analysis does not cluster accordingly with fraud non-fraud.  Trends must not be present to cluster
+appropriately.  Data might have too many outliers to cluster appropriately.
+
+```{r}
+# Set the random seed to get same results on each run
+set.seed(1122)
+tempFraudData <- read.csv("C:/Users/daedr/OneDrive/Documents/Masters Courses/IT/IST707/Project/card_transdata.csv", na = c(""))
+
+# Splitting Data into 2 DataFrames 1 for Fraud and 1 for NonFraudulent Transactions
+# This is being done to derive samples of equal size.  The data is so lopsided with
+# non fraud data that clustering is close to impossible.  Need to make the entries
+# at least some what equal to get a more meaningful cluster.
+TempFraudDF<-split(tempFraudData, tempFraudData$fraud)
+
+FraudDf <- TempFraudDF[[2]]
+notFraudDF <- TempFraudDF[[1]]
+
+set.seed(123)
+sampleFraud <- sample_n(FraudDf, 20000)
+set.seed(123)
+sampleNonFraud <- sample_n(notFraudDF, 20000)
+combinedSample <- rbind(sampleFraud, sampleNonFraud)
+
+# run k-means
+clusters <- kmeans(na.omit(combinedSample),2)
+combinedSample$Clusters <- as.factor(clusters$cluster)
+str(clusters)
+clusters$centers
+
+ggplot(data=combinedSample, aes(x=fraud, fill=Clusters)) +
+  geom_bar(stat="count") +
+  labs(title="K = 2") +
+  theme(plot.title=element_text(hjust=0.5), text=element_text(size=15))
+```
+
+# SVM Analysis
+
+SVM analysis produces a 94.49 percent accuracy rate of prediction.  With the test data accurately predicting 837222 non-fraud transactions,
+60457 fraudulent transactions, false predicting 22575 as fraudulent when they were actually non-fraudulent, and finally predicting 29745 as 
+non-fraudulent when in actuality was fraudulent. The p-value of the model is well under 0.05 and the no information of the model is ~91% compared to the accuracy of the model.
+
+
+```{r}
+# Breaking the data into testing and training for the SVM analysis. Only using 
+# .05 percent of the data for training. Although it is recommended to use 70-80
+# percent of data for training purposes, because of the large amount of observations
+# in this data set anything above 5 percent causes the computer to crash. This is due 
+# to the high CPU utilization that SVM requires.
+
+set.seed(1)
+
+trainingList <- createDataPartition(y=fraudData$fraud, p=.05, list=FALSE)
+training <- fraudData[trainingList,]
+testing <- fraudData[-trainingList,]
+
+cluster <- makeCluster(detectCores() - 1) # convention to leave 1 core for OS
+registerDoParallel(cluster)
+
+fitControl <- trainControl(method = "cv", number = 5, allowParallel = TRUE)
+
+svm <- train(fraud~ ., data=training, method="svmRadial", preProc=c("center","scale"), trControl = fitControl)
+
+stopCluster(cluster)
+
+svmPred <- predict(svm, newdata=testing)
+
+cmResults <- confusionMatrix(svmPred, testing$fraud)
+accuracy <- round(cmResults$overall[1]*100,2)
+
+cmResults$table
+cmResults
+accuracy
+```
+# k-fold cross validation
+
+```{r}
+# Create k-folds for k-fold cross validation
+## Number of observations
+N <- nrow(fraudData)
+
+## Number of desired splits
+kfolds <- 10
+
+## Generate indices of holdout observations
+set.seed(1122)
+holdout <- split(sample(1:N), 1:kfolds)
+```
+
+# Cross validation results
+Building the train and test data sets for each fold.  Then training the Naive Bayes Classifier on Train Set and test on the Test set.  Lastly presenting the classification results in the confusion matrix.
+
+```{r}
+# Run training and Testing for each of the k-folds
+AllResults<-list()
+AllLabels<-list()
+AllAccuracy<-list()
+
+for (k in 1:kfolds) {
+  fraudData_Test <- fraudData[holdout[[k]], ]
+  fraudData_Train = fraudData[-holdout[[k]], ]
+  
+  ## Make sure to take out labels of the testing data
+  fraudData_Test_noFraud <- fraudData_Test[-c(8)]
+  fraudData_Test_justFraud <- fraudData_Test$fraud
+  
+  # Naive Bayes Train Model
+  train_naibayes<-naiveBayes(fraud~., data=fraudData, na.action =na.pass)
+  # train_naibayes
+  # summary(train_naibayes)
+  
+  # Naive Bayes model Prediction
+  nb_Pred <- predict(train_naibayes, fraudData_Test_noFraud)
+  #nb_Pred
+  
+  # Accumulate results from each fold
+  AllResults <- c(AllResults, nb_Pred)
+  AllLabels <- c(AllLabels, fraudData_Test_justFraud)
+  
+  # Testing accuracy of naive bayes model with Kaggle train data sub set
+  confusion_m <- (confusionMatrix(nb_Pred, as.factor(fraudData_Test$fraud)))
+  AllAccuracy <- c(AllAccuracy,confusion_m$overall[1])
+  
+  ## Visualize
+  plot(nb_Pred, ylab="Density", main = "Naive Bayes Plot")
+}
+```
+
+## Confusion Matrix across all folds
+
+The results of the Naive Bayes Classification performed above are a ~94.48 percent accuracy.  The results are the classification resulted in 908565
+being accurately classified as non-fraud transactions, 36210 fraudulent transactions were accurately classified. The false classifications are 51,193 non-fraudulent charges were classified as fraud, and 4,032 fraudulent charges were classified as non-fraud.
+```{r}
+table(unlist(AllResults), unlist(AllLabels))
+mean(unlist(AllAccuracy))
+```
+
+## Decision Tree analysis
+
+```{r}
+# Building classification tree with rpart, Also breaking the data into 
+# training and testing
+set.seed(123)
+trainingList <- createDataPartition(y=fraudData$fraud, p=.80, list=FALSE)
+training <- fraudData[trainingList,]
+testing <- fraudData[-trainingList,]
+dtModel1 <- rpart(fraud~., data=training, method = "class")
+
+fancyRpartPlot(dtModel1, sub = "Classification Decision Tree")
+```
+
+Next Evaluating attributes to determine the attributes that are the most important for decision tree prediction analysis. The importance of prediction are:
+1: ratio_to_median_purchase_price
+2: online_order
+3: used_pin_number
+4: distance_from_home
+5: distance_from_last_transaction
+6: repeat_retailer
+
+```{r}
+set.seed(123)
+imp <- varImp(dtModel1, scale=TRUE) # most important variables
+imp$pixel <- rownames(imp)
+imp <- imp[order(imp$Overall), ]
+
+imp.df <- as.data.frame(tail(imp))
+
+barplot(imp.df$Overall,
+        main = "Decision Tree Variable Importance",
+        xlab = "Importance",
+        names.arg = imp.df$pixel,
+        las = 2,
+        col = "#F76900",
+        horiz = TRUE)
+```
+
+Looking at the results of the above Decision Tree by making a prediction and looking at the Confusion Matrix to look at the accuracy of the predictions.
+
+Accuracy of the Decision Tree model created above with the testing data is 94.42 percent.  Results are 182,094 of non fraudulent transactions were correctly identified as non fraudulent, 6,745 fraudulent transactions were correctly identified as fraudulent charges.  With this 425 fraudulent transactions were identified as non fraudulent and 10,735 non fraudulent transactions were identified as fraudulent. The p-value of the model is less than 0.05 thus making the findings statistically significant.  Along with this the no information rate is 91% (Likely due to the skewed data being mostly non fraud data) compared to the accuracy of ~94 percent.  
+
+```{r}
+set.seed(123)
+pred <- predict(object=dtModel1, testing, type="class")
+dtModel1.cm <- confusionMatrix(pred, testing$fraud)
+dtModel1.cm$table
+
+dtModel1.acc <- round(dtModel1.cm$overall[1]*100, 2)
+
+dtModel1.cm
+dtModel1.acc
+```
+
+## k nearest neighbor (kNN) 
+
+Using a limited data set to even out the number of fraud and non-fraud transactions to make the model more reliable.  With this analysis the final results on the testing data were 98.6 percent accurate. With 788782 non fraudulent charges being accurately predicted to be non fraudulent, and 69387 fraudulent transaction predicted to being fraudulent.  The false predictions were 6894 non fraudulent predictions were predicted to be fraudulent and 6937 fraudulent transactions were predicted to be non fraudulent. The model has a p-value less than 0.05 making the model statisticaly significant. With this the no information rate is 91 percent compared to the accuracy of the model.
+
+```{r}
+TempFraudDF<-split(tempFraudData, tempFraudData$fraud)
+
+FraudDf <- TempFraudDF[[2]]
+notFraudDF <- TempFraudDF[[1]]
+
+set.seed(123)
+sampleFraud <- sample_n(FraudDf, 80000)
+set.seed(123)
+sampleNonFraud <- sample_n(notFraudDF, 80000)
+combinedSample <- rbind(sampleFraud, sampleNonFraud)
+
+set.seed(123)
+tempTrainingList <- createDataPartition(y=combinedSample$fraud, p=.80, list=FALSE)
+tempTraining <- tempFraudData[tempTrainingList,]
+tempTesting <- tempFraudData[-tempTrainingList,]
+
+
+set.seed(123)
+knn1 <- knn(tempTraining, tempTesting, tempTraining$fraud, k=3)
+knn1.cm <- confusionMatrix(knn1, as.factor(tempTesting$fraud))
+knn1.acc <- round(knn1.cm$overall[1]*100,2)
+knn1.cm$table
+
+knn1.cm
+knn1.acc
+```
+
+# Random Tree
+
+The random tree analysis provided 94.6 percent accuracy.  With 181,886 non fraudulent transactions being predicted correctly, and 7,315 fraudulent transactions as fraudulent.  Along with that the false prediction were 633 fraudulent transactions being predicted as non fraudulent and 10,165 transactions as being predicted as fraudulent. Along with that the p-value of the model is less than 0.05 making the model statistically significant with a no information accuracy rate of 91 percent.
+
+```{r}
+set.seed(123)
+rf1 <- randomForest(fraud~ ., data=training, importance=TRUE)
+rf1Pred <- predict(rf1, testing)
+rf.cm <- confusionMatrix(rf1Pred, testing$fraud)
+rf.acc <- round(rf.cm$overall[1]*100,2)
+rf.cm$table
+rf.acc
+rf.cm
+```
+# Neural Network
+
+Only used .001 percent of the training set due to hardware limitation. Anything more caused the computer to crash (RStudio to crash) similar to the SVM modeling above.  The predictions of the neural network were 97.6 percent accurate compared to a no-information rate of 91 percent.  This is a 6 percent increase in predictability.  
+
+```{r}
+set.seed(1)
+
+trainingList <- createDataPartition(y=tempFraudData$fraud, p=.001, list=FALSE)
+training <- tempFraudData[trainingList,]
+testing <- tempFraudData[-trainingList,]
+
+cluster <- makeCluster(detectCores() - 1) # convention to leave 1 core for OS
+registerDoParallel(cluster)
+
+nn <- neuralnet(fraud ~ ., data=training, hidden=c(2,1), linear.output=FALSE, threshold=0.01)
+
+stopCluster(cluster)
+
+nn$result.matrix
+plot(nn)
+
+nn.results <- compute(nn, testing)
+results <- data.frame(actual = testing$fraud, prediction = nn.results$net.result)
+
+roundedresults<-sapply(results,round,digits=0)
+roundedresultsdf=data.frame(roundedresults)
+attach(roundedresultsdf)
+table(actual,prediction)
+
+nn.acc <- (902707 + 72326)/999000
+nn.acc
+```
+# Apriori Rule Analysis
+
+Apriori allows for the formation of association rules when dealing with transaction data. With these rules
+it is possible to make inferences on what attributes when together increase the likelihood that a transaction is 
+fraudulent.  In the rules that were generated supp limit was only 1 percent.  This is because of how skewed the data
+is that any rule that could be generated that includes a fraud value of 1 is going to be rarer by default of the data.
+With this in mind and looking at the rules that are generated one value sticks out as being a major indicator for fraud transactions, 
+and that is when the ratio_to_median_purchase_price is between 6 and 9.
+
+
+```{r}
+rules<-apriori(fraudData, parameter = list(supp = 0.01, conf = 0.9))
+rules<-sort(rules, decreasing=TRUE,by="support")
+
+rules_pep <- subset( rules, subset = rhs %pin% "fraud=1" )
+inspect(head(rules_pep))
+```
+
+# Conclusions
+
+The analysis above demonstrates that it is possible to make accurate predictions on whether transactions are fraudulent or not.  Below are the results of the prediction analysis with the models that were generated.
+
+```{r}
+attributes <- c("Model", "Accuracy")
+svm <- c("SVM", "94.49")
+kfold <- c("kfold", "94.48")
+decisionTree <- c("decisionTree", "94.42")
+knn <- c("kNN", "98.6")
+randomTree <- c("RandomTree", "94.6")
+NeuralNetwork <- c("NeuralNetwork", "97.6")
+df <- data.frame(attributes, svm, kfold, decisionTree, knn, randomTree, NeuralNetwork)
+df
+
+```
+
+Looking at all of the models all of them performed higher than the no information rate of 91 percent.  The no information rate was so high due to the highly skewed data being 91 percent non-fraud transactions.  With that in mind though all of the models performed better by at least 3 percent in predictive outcomes. 
+
+With this a single variable appeared to be the most important in predicting fraud which is ratio_to_median_purchase_price.  This was seen in the decision tree analysis where the most important variable in making predictions was ratio_to_median_purchase_price. This is also seen in rule analysis where the ratio_to_median_purchase_price was involved in all of the top rules that were generated specifically when the value was between 6 and 9.
